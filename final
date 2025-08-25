@@ -1,0 +1,131 @@
+local speaker = peripheral.find("speaker")
+if not speaker then
+    print("No speaker attached!")
+    return
+end
+
+local repoURL = "https://raw.githubusercontent.com/YOUR-USERNAME/YOUR-REPO/main/"
+local playlistFile = "playlist.txt"
+
+-- Download playlist from GitHub
+local function downloadPlaylist()
+    local h = http.get(repoURL .. playlistFile)
+    if not h then
+        print("Failed to download playlist")
+        return {}
+    end
+    local songs = {}
+    for line in h.readAll():gmatch("[^\r\n]+") do
+        table.insert(songs, line)
+    end
+    h.close()
+    return songs
+end
+
+-- Download a song temporarily
+local function downloadSong(name)
+    local url = repoURL .. name
+    local h = http.get(url)
+    if not h then return false end
+    local f = fs.open("current.dfpwm", "wb")
+    f.write(h.readAll())
+    f.close()
+    h.close()
+    return true
+end
+
+-- Play DFPWM file
+local function playSong(path)
+    local dfpwm = require("cc.audio.dfpwm")
+    local decoder = dfpwm.make_decoder()
+    local f = fs.open(path, "rb")
+    if not f then return end
+    while true do
+        local chunk = f.read(16 * 1024)
+        if not chunk then break end
+        local decoded = decoder(chunk)
+        while not speaker.playAudio(decoded) do
+            os.sleep(0.05)
+        end
+    end
+    f.close()
+end
+
+-- Load songs
+local playlist = downloadPlaylist()
+if #playlist == 0 then
+    print("No songs in playlist")
+    return
+end
+
+local running = true
+local playing = true
+local shuffle = false
+local currentIndex = 1
+
+-- Command handler
+local function commandLoop()
+    while running do
+        write("> ")
+        local input = read()
+        if input == "next" then
+            if shuffle then
+                currentIndex = math.random(1, #playlist)
+            else
+                currentIndex = currentIndex % #playlist + 1
+            end
+            playing = true
+            print("Skipping to next song...")
+        elseif input == "stop" then
+            playing = false
+            print("Playback stopped.")
+        elseif input == "play" then
+            playing = true
+            print("Playback resumed.")
+        elseif input == "list" then
+            print("Playlist:")
+            for i, s in ipairs(playlist) do
+                print(i .. ". " .. s)
+            end
+        elseif input == "shuffle" then
+            shuffle = not shuffle
+            if shuffle then
+                print("Shuffle mode: ON")
+            else
+                print("Shuffle mode: OFF")
+            end
+        elseif input == "exit" then
+            running = false
+            print("Exiting jukebox.")
+        else
+            print("Commands: next, stop, play, list, shuffle, exit")
+        end
+    end
+end
+
+-- Playback loop
+local function playbackLoop()
+    while running do
+        if playing then
+            local song = playlist[currentIndex]
+            print("Playing: " .. song)
+            if downloadSong(song) then
+                playSong("current.dfpwm")
+                fs.delete("current.dfpwm")
+            else
+                print("Failed to download " .. song)
+            end
+
+            if shuffle then
+                currentIndex = math.random(1, #playlist)
+            else
+                currentIndex = currentIndex % #playlist + 1
+            end
+        else
+            os.sleep(1)
+        end
+    end
+end
+
+-- Run both loops in parallel
+parallel.waitForAny(commandLoop, playbackLoop)
